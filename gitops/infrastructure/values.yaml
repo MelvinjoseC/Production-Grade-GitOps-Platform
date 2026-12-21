@@ -19,6 +19,8 @@ kubePrometheusStack:
   chartVersion: "58.2.2"
   grafanaHost: "grafana.local"
   prometheusHost: "prometheus.local"
+  grafanaAdminSecretName: "grafana-admin-credentials"
+  grafanaAwsSecretPath: "/gitops/monitoring/grafana"
 
 # Loki Stack Configuration
 lokiStack:

@@ -39,6 +39,11 @@ spec:
           name: external-dns
           annotations:
             eks.amazonaws.com/role-arn: {{ .Values.externalDns.aws.roleArn | quote }}
+
+        serviceMonitor:
+          enabled: true
+          additionalLabels:
+            release: kube-prometheus-stack
             
         resources:
           limits:
