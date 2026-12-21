@@ -1,3 +1,8 @@
+locals {
+  oidc_provider_host      = replace(aws_iam_openid_connect_provider.eks.url, "https://", "")
+  external_secrets_prefix = trim(var.external_secrets_path_prefix, "/")
+}
+
 # ==========================================
 # 1. IAM Role & Policy for EBS CSI Driver
 # ==========================================
@@ -15,7 +20,8 @@ resource "aws_iam_role" "ebs_csi" {
       }
       Condition = {
         StringEquals = {
-          "${replace(aws_iam_openid_connect_provider.eks.url, "https://", "")}:sub" : "system:serviceaccount:kube-system:ebs-csi-controller-sa"
+          "${local.oidc_provider_host}:aud" = "sts.amazonaws.com"
+          "${local.oidc_provider_host}:sub" = "system:serviceaccount:kube-system:ebs-csi-controller-sa"
         }
       }
     }]
@@ -164,7 +170,8 @@ resource "aws_iam_role" "loki_s3" {
       Condition = {
         StringEquals = {
           # Restricting role assumption to the Loki service account in the monitoring namespace
-          "${replace(aws_iam_openid_connect_provider.eks.url, "https://", "")}:sub" : "system:serviceaccount:monitoring:loki"
+          "${local.oidc_provider_host}:aud" = "sts.amazonaws.com"
+          "${local.oidc_provider_host}:sub" = "system:serviceaccount:monitoring:loki"
         }
       }
     }]
@@ -235,7 +242,8 @@ resource "aws_iam_role" "cluster_autoscaler" {
       }
       Condition = {
         StringEquals = {
-          "${replace(aws_iam_openid_connect_provider.eks.url, "https://", "")}:sub" : "system:serviceaccount:kube-system:cluster-autoscaler"
+          "${local.oidc_provider_host}:aud" = "sts.amazonaws.com"
+          "${local.oidc_provider_host}:sub" = "system:serviceaccount:kube-system:cluster-autoscaler"
         }
       }
     }]
@@ -267,7 +275,8 @@ resource "aws_iam_policy" "external_secrets" {
           "secretsmanager:ListSecretVersionIds"
         ]
         Resource = [
-          "arn:aws:secretsmanager:${var.aws_region}:${data.aws_caller_identity.current.account_id}:secret:${var.external_secrets_path_prefix}*"
+          "arn:aws:secretsmanager:${var.aws_region}:${data.aws_caller_identity.current.account_id}:secret:${local.external_secrets_prefix}/*",
+          "arn:aws:secretsmanager:${var.aws_region}:${data.aws_caller_identity.current.account_id}:secret:/${local.external_secrets_prefix}/*"
         ]
       },
       {
@@ -278,7 +287,7 @@ resource "aws_iam_policy" "external_secrets" {
           "ssm:GetParametersByPath"
         ]
         Resource = [
-          "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/${var.external_secrets_path_prefix}*"
+          "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/${local.external_secrets_prefix}/*"
         ]
       },
       {
@@ -307,7 +316,8 @@ resource "aws_iam_role" "external_secrets" {
       }
       Condition = {
         StringEquals = {
-          "${replace(aws_iam_openid_connect_provider.eks.url, "https://", "")}:sub" : "system:serviceaccount:external-secrets:external-secrets"
+          "${local.oidc_provider_host}:aud" = "sts.amazonaws.com"
+          "${local.oidc_provider_host}:sub" = "system:serviceaccount:external-secrets:external-secrets"
         }
       }
     }]
@@ -317,5 +327,62 @@ resource "aws_iam_role" "external_secrets" {
 resource "aws_iam_role_policy_attachment" "external_secrets" {
   policy_arn = aws_iam_policy.external_secrets.arn
   role       = aws_iam_role.external_secrets.name
+}
+
+# ==========================================
+# 5. IAM Role & Policy for External-DNS
+# ==========================================
+
+resource "aws_iam_policy" "external_dns" {
+  name        = "${var.cluster_name}-external-dns-policy"
+  description = "Least-privilege Route53 IAM Policy for External-DNS controller"
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect = "Allow"
+        Action = [
+          "route53:ChangeResourceRecordSets"
+        ]
+        Resource = var.external_dns_hosted_zone_arns
+      },
+      {
+        Effect = "Allow"
+        Action = [
+          "route53:ListHostedZones",
+          "route53:ListResourceRecordSets",
+          "route53:ListTagsForResource"
+        ]
+        Resource = ["*"]
+      }
+    ]
+  })
+}
+
+resource "aws_iam_role" "external_dns" {
+  name = "${var.cluster_name}-external-dns-role"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Action = "sts:AssumeRoleWithWebIdentity"
+      Effect = "Allow"
+      Principal = {
+        Federated = aws_iam_openid_connect_provider.eks.arn
+      }
+      Condition = {
+        StringEquals = {
+          "${local.oidc_provider_host}:aud" = "sts.amazonaws.com"
+          "${local.oidc_provider_host}:sub" = "system:serviceaccount:external-dns:external-dns"
+        }
+      }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "external_dns" {
+  policy_arn = aws_iam_policy.external_dns.arn
+  role       = aws_iam_role.external_dns.name
 }
 

@@ -107,3 +107,9 @@ variable "external_secrets_path_prefix" {
   description = "Allowed prefix path in AWS Secrets Manager and SSM Parameter Store for External Secrets Operator access"
   default     = "gitops/"
 }
+
+variable "external_dns_hosted_zone_arns" {
+  type        = list(string)
+  description = "List of Route53 Hosted Zone ARNs that External-DNS is authorized to manage"
+  default     = ["arn:aws:route53:::hostedzone/*"]
+}

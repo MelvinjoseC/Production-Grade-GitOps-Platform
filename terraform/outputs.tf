@@ -58,6 +58,11 @@ output "external_secrets_irsa_role_arn" {
   description = "The ARN of the IAM Role for External Secrets Operator"
 }
 
+output "external_dns_irsa_role_arn" {
+  value       = aws_iam_role.external_dns.arn
+  description = "The ARN of the IAM Role for External-DNS Route53 automation"
+}
+
 output "vpc_endpoint_s3_id" {
   value       = aws_vpc_endpoint.s3.id
   description = "The ID of the S3 Gateway VPC Endpoint"
