@@ -11,6 +11,8 @@ resources:
   - ingress.yaml
   - pdb.yaml
   - hpa.yaml
+  - external-secret.yaml
+  - podmonitor.yaml
 
 labels:
   - pairs:

@@ -73,6 +73,10 @@ spec:
             - name: http
               containerPort: 8080
               protocol: TCP
+          envFrom:
+            - secretRef:
+                name: demo-api-secrets
+                optional: true # Allows progressive delivery demo to start before AWS secret provisioning
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
