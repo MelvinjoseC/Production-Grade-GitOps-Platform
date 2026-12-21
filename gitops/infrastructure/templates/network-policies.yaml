@@ -3,17 +3,48 @@
 # Zero-Trust Network Policies for Production Namespace Isolation
 # ==============================================================================
 
-# Allow CoreDNS queries from all pods across the cluster
+# Monitoring Namespace: Allow Grafana ingress, Rollouts Analysis queries, and cross-namespace scraping
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: allow-coredns-egress
-  namespace: {{ .Values.ingressNginx.namespace | quote }}
+  name: monitoring-isolation
+  namespace: {{ .Values.kubePrometheusStack.namespace | quote }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
 spec:
   podSelector: {}
   policyTypes:
+    - Ingress
     - Egress
+  ingress:
+    # Allow intra-namespace communication (Prometheus <-> Grafana <-> Loki <-> Promtail <-> Alertmanager)
+    - from:
+        - podSelector: {}
+    # Allow Ingress NGINX to route to Grafana / Prometheus UIs
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.ingressNginx.namespace | quote }}
+      ports:
+        - protocol: TCP
+          port: 80
+        - protocol: TCP
+          port: 3000
+        - protocol: TCP
+          port: 9090
+    # Allow Argo Rollouts AnalysisTemplates to query Prometheus
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.argoRollouts.namespace | default "argo-rollouts" | quote }}
+      ports:
+        - protocol: TCP
+          port: 9090
   egress:
+    # Allow intra-namespace communication
+    - to:
+        - podSelector: {}
+    # Allow DNS resolution
     - to:
         - namespaceSelector:
             matchLabels:
@@ -26,61 +57,37 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
----
-# Monitoring Namespace: Allow scrape ingress and restrict untrusted pod access
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: monitoring-isolation
-  namespace: {{ .Values.kubePrometheusStack.namespace | quote }}
-spec:
-  podSelector: {}
-  policyTypes:
-    - Ingress
-    - Egress
-  ingress:
-    # Allow intra-namespace communication (Prometheus <-> Grafana <-> Loki <-> Alertmanager)
-    - from:
-        - podSelector: {}
-    # Allow Ingress NGINX to route to Grafana UI
-    - from:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: {{ .Values.ingressNginx.namespace }}
-      ports:
-        - protocol: TCP
-          port: 80
-        - protocol: TCP
-          port: 3000
-  egress:
-    # Allow intra-namespace communication
-    - to:
-        - podSelector: {}
-    # Allow DNS resolution
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-      ports:
-        - protocol: UDP
-          port: 53
-        - protocol: TCP
-          port: 53
-    # Allow Prometheus to scrape metrics across all namespaces
+    # Allow Prometheus to scrape platform and workload metrics across all namespaces
     - to:
         - namespaceSelector: {}
       ports:
         - protocol: TCP
           port: 10250 # Kubelet
         - protocol: TCP
+          port: 10254 # Ingress-NGINX controller metrics
+        - protocol: TCP
+          port: 9402  # Cert-Manager metrics
+        - protocol: TCP
+          port: 9153  # CoreDNS metrics
+        - protocol: TCP
           port: 9100  # Node Exporter
         - protocol: TCP
-          port: 8080  # Kube-State-Metrics
+          port: 8090  # Argo Rollouts metrics
+        - protocol: TCP
+          port: 8084  # ArgoCD Repo Server metrics
+        - protocol: TCP
+          port: 8083  # ArgoCD Server metrics
+        - protocol: TCP
+          port: 8082  # ArgoCD Application Controller metrics
+        - protocol: TCP
+          port: 8080  # Kube-State-Metrics / ESO / Workload HTTP metrics
+        - protocol: TCP
+          port: 7979  # External-DNS metrics
         - protocol: TCP
           port: 443   # HTTPS endpoints
         - protocol: TCP
           port: 80    # HTTP endpoints
-    # Allow Loki to ship logs to AWS S3 & VPC Endpoints
+    # Allow Loki to ship logs to AWS S3 via VPC Endpoints & K8s API discovery
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
@@ -88,12 +95,14 @@ spec:
         - protocol: TCP
           port: 443
 ---
-# Ingress-NGINX: Allow external public ingress and routing to backend services
+# Ingress-NGINX: Allow external public ingress, admission webhook, metrics scraping, and backend routing
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: ingress-nginx-policy
   namespace: {{ .Values.ingressNginx.namespace | quote }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
 spec:
   podSelector:
     matchLabels:
@@ -102,7 +111,7 @@ spec:
     - Ingress
     - Egress
   ingress:
-    # Allow HTTP/HTTPS traffic from anywhere (internet / ALB / NLB)
+    # Allow HTTP/HTTPS traffic from NLB / internet
     - from:
         - ipBlock:
             cidr: 0.0.0.0/0
@@ -111,8 +120,20 @@ spec:
           port: 80
         - protocol: TCP
           port: 443
+    # Allow EKS control plane to call Ingress admission validating webhook
+    - ports:
+        - protocol: TCP
+          port: 8443
+    # Allow Prometheus metrics scraping
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.kubePrometheusStack.namespace | quote }}
+      ports:
+        - protocol: TCP
+          port: 10254
   egress:
-    # Allow routing traffic to any pod in any namespace running backend services
+    # Allow routing traffic to backend services across namespaces
     - to:
         - namespaceSelector: {}
     # Allow DNS
@@ -120,18 +141,30 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
       ports:
         - protocol: UDP
           port: 53
         - protocol: TCP
           port: 53
+    # Allow Kubernetes API server watches
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - protocol: TCP
+          port: 443
 ---
-# ArgoCD Namespace: Restrict UI access to Ingress and allow Git/K8s API sync
+# ArgoCD Namespace: Restrict UI access to Ingress, allow Prometheus scraping, and allow Git/K8s API sync
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: argocd-isolation
   namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
 spec:
   podSelector: {}
   policyTypes:
@@ -145,12 +178,24 @@ spec:
     - from:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: {{ .Values.ingressNginx.namespace }}
+              kubernetes.io/metadata.name: {{ .Values.ingressNginx.namespace | quote }}
       ports:
         - protocol: TCP
           port: 8080
         - protocol: TCP
           port: 443
+    # Allow Prometheus to scrape ArgoCD controller, server, and repo-server metrics
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.kubePrometheusStack.namespace | quote }}
+      ports:
+        - protocol: TCP
+          port: 8082
+        - protocol: TCP
+          port: 8083
+        - protocol: TCP
+          port: 8084
   egress:
     # Allow internal communication
     - to:
@@ -160,6 +205,9 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
       ports:
         - protocol: UDP
           port: 53
@@ -173,12 +221,213 @@ spec:
         - protocol: TCP
           port: 443
 ---
+# Argo Rollouts Namespace: Allow Prometheus queries, metrics scraping, and K8s API access
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: argo-rollouts-isolation
+  namespace: {{ .Values.argoRollouts.namespace | default "argo-rollouts" | quote }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector: {}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.kubePrometheusStack.namespace | quote }}
+      ports:
+        - protocol: TCP
+          port: 8090
+  egress:
+    - to:
+        - podSelector: {}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.kubePrometheusStack.namespace | quote }}
+      ports:
+        - protocol: TCP
+          port: 9090
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - protocol: TCP
+          port: 443
+---
+# External Secrets Operator Namespace: Allow webhook calls, metrics scraping, and AWS Secrets Manager access
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: external-secrets-isolation
+  namespace: {{ .Values.externalSecrets.namespace | quote }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector: {}
+    # Allow K8s control plane webhook traffic
+    - ports:
+        - protocol: TCP
+          port: 10250
+        - protocol: TCP
+          port: 9443
+    # Allow Prometheus metrics scraping
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.kubePrometheusStack.namespace | quote }}
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    - to:
+        - podSelector: {}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - protocol: TCP
+          port: 443
+---
+# Cert-Manager Namespace: Allow webhook calls, ACME validation, and metrics scraping
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cert-manager-isolation
+  namespace: {{ .Values.certManager.namespace | default "cert-manager" | quote }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector: {}
+    - ports:
+        - protocol: TCP
+          port: 10250
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.kubePrometheusStack.namespace | quote }}
+      ports:
+        - protocol: TCP
+          port: 9402
+  egress:
+    - to:
+        - podSelector: {}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 80
+---
+# External-DNS Namespace: Allow metrics scraping and outbound Route53/K8s API access
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: external-dns-isolation
+  namespace: {{ .Values.externalDns.namespace | default "external-dns" | quote }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector: {}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.kubePrometheusStack.namespace | quote }}
+      ports:
+        - protocol: TCP
+          port: 7979
+  egress:
+    - to:
+        - podSelector: {}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - protocol: TCP
+          port: 443
+---
 # Workload Namespace: Zero-Trust Isolation for Business Applications
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: workload-isolation
   namespace: {{ .Values.sampleWorkload.namespace | default "apps" | quote }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
 spec:
   podSelector: {}
   policyTypes:
@@ -192,7 +441,7 @@ spec:
     - from:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: {{ .Values.ingressNginx.namespace }}
+              kubernetes.io/metadata.name: {{ .Values.ingressNginx.namespace | quote }}
       ports:
         - protocol: TCP
           port: 8080
@@ -200,7 +449,7 @@ spec:
     - from:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: {{ .Values.kubePrometheusStack.namespace }}
+              kubernetes.io/metadata.name: {{ .Values.kubePrometheusStack.namespace | quote }}
       ports:
         - protocol: TCP
           port: 8080
