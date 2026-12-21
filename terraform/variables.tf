@@ -50,6 +50,23 @@ variable "cluster_version" {
   }
 }
 
+variable "eks_endpoint_public_access" {
+  type        = bool
+  description = "Whether the EKS cluster API server public endpoint is enabled"
+  default     = true
+}
+
+variable "eks_public_access_cidrs" {
+  type        = list(string)
+  description = "List of CIDR blocks allowed to reach the EKS public API endpoint (restrict to VPN/CI CIDRs in production)"
+  default     = ["0.0.0.0/0"]
+
+  validation {
+    condition     = alltrue([for cidr in var.eks_public_access_cidrs : can(cidrhost(cidr, 0))])
+    error_message = "Every entry in eks_public_access_cidrs must be a valid IPv4 CIDR block."
+  }
+}
+
 variable "node_groups" {
   type = map(object({
     instance_types = list(string)
@@ -57,6 +74,12 @@ variable "node_groups" {
     max_size       = number
     desired_size   = number
     capacity_type  = string # ON_DEMAND or SPOT
+    disk_size      = optional(number, 50)
+    taints = optional(list(object({
+      key    = string
+      value  = optional(string)
+      effect = string
+    })), [])
   }))
   description = "Configuration for EKS managed node groups"
   default = {
@@ -66,6 +89,7 @@ variable "node_groups" {
       max_size       = 4
       desired_size   = 2
       capacity_type  = "ON_DEMAND"
+      disk_size      = 50
     }
     workload = {
       instance_types = ["m5.large"]
@@ -73,6 +97,7 @@ variable "node_groups" {
       max_size       = 10
       desired_size   = 2
       capacity_type  = "ON_DEMAND"
+      disk_size      = 50
     }
   }
 }

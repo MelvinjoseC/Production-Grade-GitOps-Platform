@@ -222,8 +222,8 @@ resource "aws_eks_cluster" "main" {
     subnet_ids              = aws_subnet.private[*].id
     security_group_ids      = [aws_security_group.cluster.id]
     endpoint_private_access = true
-    endpoint_public_access  = true          # Set to false in high-security environments; public for this platform showcase
-    public_access_cidrs     = ["0.0.0.0/0"] # Restrict to office/VPN IPs in enterprise
+    endpoint_public_access  = var.eks_endpoint_public_access
+    public_access_cidrs     = var.eks_public_access_cidrs
   }
 
   access_config {
@@ -293,36 +293,26 @@ resource "aws_iam_role_policy_attachment" "node_AmazonSSMManagedInstanceCore" {
   role       = aws_iam_role.node.name
 }
 
-# --- Launch Templates for EKS Node Groups ---
-resource "aws_launch_template" "system" {
-  name_prefix            = "${var.cluster_name}-system-"
-  description            = "Launch template for EKS system node group to enforce IMDSv2"
+# --- Launch Templates for EKS Node Groups (DRY via for_each) ---
+resource "aws_launch_template" "nodes" {
+  for_each = var.node_groups
+
+  name_prefix            = "${var.cluster_name}-${each.key}-"
+  description            = "Launch template for EKS ${each.key} node group enforcing IMDSv2 and encrypted gp3 storage"
   vpc_security_group_ids = [aws_security_group.node.id]
 
-  metadata_options {
-    http_endpoint               = "enabled"
-    http_tokens                 = "required" # Enforce IMDSv2
-    http_put_response_hop_limit = 2
-  }
+  block_device_mappings {
+    device_name = "/dev/xvda"
 
-  tag_specifications {
-    resource_type = "instance"
-    tags = {
-      Name        = "${var.cluster_name}-system-node"
-      Environment = var.environment
+    ebs {
+      volume_size           = each.value.disk_size
+      volume_type           = "gp3"
+      encrypted             = true
+      kms_key_id            = aws_kms_key.eks.arn
+      delete_on_termination = true
     }
   }
 
-  lifecycle {
-    create_before_destroy = true
-  }
-}
-
-resource "aws_launch_template" "workload" {
-  name_prefix            = "${var.cluster_name}-workload-"
-  description            = "Launch template for EKS workload node group to enforce IMDSv2"
-  vpc_security_group_ids = [aws_security_group.node.id]
-
   metadata_options {
     http_endpoint               = "enabled"
     http_tokens                 = "required" # Enforce IMDSv2
@@ -332,7 +322,7 @@ resource "aws_launch_template" "workload" {
   tag_specifications {
     resource_type = "instance"
     tags = {
-      Name        = "${var.cluster_name}-workload-node"
+      Name        = "${var.cluster_name}-${each.key}-node"
       Environment = var.environment
     }
   }
@@ -343,24 +333,26 @@ resource "aws_launch_template" "workload" {
 }
 
 # --- EKS Managed Node Groups ---
-resource "aws_eks_node_group" "system" {
+resource "aws_eks_node_group" "nodes" {
+  for_each = var.node_groups
+
   cluster_name    = aws_eks_cluster.main.name
-  node_group_name = "system"
+  node_group_name = each.key
   node_role_arn   = aws_iam_role.node.arn
   subnet_ids      = aws_subnet.private[*].id
 
-  instance_types = var.node_groups["system"].instance_types
-  capacity_type  = var.node_groups["system"].capacity_type
+  instance_types = each.value.instance_types
+  capacity_type  = each.value.capacity_type
 
   launch_template {
-    name    = aws_launch_template.system.name
-    version = aws_launch_template.system.latest_version
+    id      = aws_launch_template.nodes[each.key].id
+    version = aws_launch_template.nodes[each.key].latest_version
   }
 
   scaling_config {
-    desired_size = var.node_groups["system"].desired_size
-    max_size     = var.node_groups["system"].max_size
-    min_size     = var.node_groups["system"].min_size
+    desired_size = each.value.desired_size
+    max_size     = each.value.max_size
+    min_size     = each.value.min_size
   }
 
   update_config {
@@ -368,60 +360,22 @@ resource "aws_eks_node_group" "system" {
   }
 
   labels = {
-    role = "system"
+    role = each.key
+  }
+
+  dynamic "taint" {
+    for_each = each.value.taints
+    content {
+      key    = taint.value.key
+      value  = taint.value.value
+      effect = taint.value.effect
+    }
   }
 
   tags = {
     "k8s.io/cluster-autoscaler/enabled"             = "true"
     "k8s.io/cluster-autoscaler/${var.cluster_name}" = "owned"
   }
-
-  depends_on = [
-    aws_iam_role_policy_attachment.node_AmazonEKSWorkerNodePolicy,
-    aws_iam_role_policy_attachment.node_AmazonEKS_CNI_Policy,
-    aws_iam_role_policy_attachment.node_AmazonEC2ContainerRegistryReadOnly,
-  ]
-}
-
-resource "aws_eks_node_group" "workload" {
-  cluster_name    = aws_eks_cluster.main.name
-  node_group_name = "workload"
-  node_role_arn   = aws_iam_role.node.arn
-  subnet_ids      = aws_subnet.private[*].id
-
-  instance_types = var.node_groups["workload"].instance_types
-  capacity_type  = var.node_groups["workload"].capacity_type
-
-  launch_template {
-    name    = aws_launch_template.workload.name
-    version = aws_launch_template.workload.latest_version
-  }
-
-  scaling_config {
-    desired_size = var.node_groups["workload"].desired_size
-    max_size     = var.node_groups["workload"].max_size
-    min_size     = var.node_groups["workload"].min_size
-  }
-
-  update_config {
-    max_unavailable = 1
-  }
-
-  labels = {
-    role = "workload"
-  }
-
-  tags = {
-    "k8s.io/cluster-autoscaler/enabled"             = "true"
-    "k8s.io/cluster-autoscaler/${var.cluster_name}" = "owned"
-  }
-
-  # In production, you can add taints to isolate application workloads from system components:
-  # taint {
-  #   key    = "workload"
-  #   value  = "true"
-  #   effect = "NO_SCHEDULE"
-  # }
 
   depends_on = [
     aws_iam_role_policy_attachment.node_AmazonEKSWorkerNodePolicy,
@@ -438,7 +392,7 @@ resource "aws_eks_addon" "ebs_csi" {
   addon_version            = "v1.31.0-eksbuild.1" # Standard stable version compatible with K8s 1.30
   service_account_role_arn = aws_iam_role.ebs_csi.arn
 
-  depends_on = [aws_eks_node_group.system]
+  depends_on = [aws_eks_node_group.nodes]
 }
 
 resource "aws_eks_addon" "vpc_cni" {
@@ -448,7 +402,7 @@ resource "aws_eks_addon" "vpc_cni" {
   resolve_conflicts_on_create = "OVERWRITE"
   resolve_conflicts_on_update = "OVERWRITE"
 
-  depends_on = [aws_eks_node_group.system]
+  depends_on = [aws_eks_node_group.nodes]
 }
 
 resource "aws_eks_addon" "coredns" {
@@ -458,7 +412,7 @@ resource "aws_eks_addon" "coredns" {
   resolve_conflicts_on_create = "OVERWRITE"
   resolve_conflicts_on_update = "OVERWRITE"
 
-  depends_on = [aws_eks_node_group.system]
+  depends_on = [aws_eks_node_group.nodes]
 }
 
 resource "aws_eks_addon" "kube_proxy" {
@@ -468,7 +422,7 @@ resource "aws_eks_addon" "kube_proxy" {
   resolve_conflicts_on_create = "OVERWRITE"
   resolve_conflicts_on_update = "OVERWRITE"
 
-  depends_on = [aws_eks_node_group.system]
+  depends_on = [aws_eks_node_group.nodes]
 }
 
 

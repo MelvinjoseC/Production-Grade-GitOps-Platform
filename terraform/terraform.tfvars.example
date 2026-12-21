@@ -3,8 +3,10 @@ environment        = "production"
 vpc_cidr           = "10.0.0.0/16"
 availability_zones = ["us-west-2a", "us-west-2b", "us-west-2c"]
 single_nat_gateway = false
-cluster_name       = "gitops-eks-prod"
-cluster_version    = "1.30"
+cluster_name               = "gitops-eks-prod"
+cluster_version            = "1.30"
+eks_endpoint_public_access = true
+eks_public_access_cidrs    = ["0.0.0.0/0"] # Replace with corporate VPN / CI runner CIDRs
 
 node_groups = {
   system = {
@@ -13,6 +15,7 @@ node_groups = {
     max_size       = 4
     desired_size   = 2
     capacity_type  = "ON_DEMAND"
+    disk_size      = 50
   }
   workload = {
     instance_types = ["m5.large"]
@@ -20,5 +23,6 @@ node_groups = {
     max_size       = 10
     desired_size   = 2
     capacity_type  = "ON_DEMAND"
+    disk_size      = 50
   }
 }
