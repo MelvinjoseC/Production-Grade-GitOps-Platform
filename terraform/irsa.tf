@@ -64,6 +64,41 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "loki_storage" {
   }
 }
 
+# Enable versioning on Loki storage bucket for accidental-delete protection
+resource "aws_s3_bucket_versioning" "loki_storage" {
+  bucket = aws_s3_bucket.loki_storage.id
+
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
+# Enforce TLS-only transport on Loki S3 bucket
+resource "aws_s3_bucket_policy" "loki_storage" {
+  bucket = aws_s3_bucket.loki_storage.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid       = "DenyInsecureTransport"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = "s3:*"
+        Resource = [
+          aws_s3_bucket.loki_storage.arn,
+          "${aws_s3_bucket.loki_storage.arn}/*"
+        ]
+        Condition = {
+          Bool = {
+            "aws:SecureTransport" = "false"
+          }
+        }
+      }
+    ]
+  })
+}
+
 # Lifecycle management for Loki log chunks
 resource "aws_s3_bucket_lifecycle_configuration" "loki_storage" {
   bucket = aws_s3_bucket.loki_storage.id
@@ -81,6 +116,10 @@ resource "aws_s3_bucket_lifecycle_configuration" "loki_storage" {
 
     expiration {
       days = 90
+    }
+
+    noncurrent_version_expiration {
+      noncurrent_days = 30
     }
   }
 }

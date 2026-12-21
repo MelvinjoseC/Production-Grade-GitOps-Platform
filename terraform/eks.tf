@@ -75,6 +75,12 @@ data "aws_iam_policy_document" "kms_key_policy" {
       type        = "Service"
       identifiers = ["logs.${var.aws_region}.amazonaws.com"]
     }
+
+    condition {
+      test     = "ArnLike"
+      variable = "kms:EncryptionContext:aws:logs:arn"
+      values   = ["arn:aws:logs:${var.aws_region}:${data.aws_caller_identity.current.account_id}:*"]
+    }
   }
 }
 

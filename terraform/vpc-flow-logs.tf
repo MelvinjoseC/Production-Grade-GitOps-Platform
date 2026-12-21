@@ -37,7 +37,7 @@ resource "aws_iam_role" "vpc_flow_logs" {
   })
 }
 
-# IAM Policy for VPC Flow Logs Role
+# IAM Policy for VPC Flow Logs Role (least-privilege scoped to target log group)
 resource "aws_iam_role_policy" "vpc_flow_logs" {
   name = "${var.cluster_name}-vpc-flow-logs-policy"
   role = aws_iam_role.vpc_flow_logs.id
@@ -47,14 +47,16 @@ resource "aws_iam_role_policy" "vpc_flow_logs" {
     Statement = [
       {
         Action = [
-          "logs:CreateLogGroup",
           "logs:CreateLogStream",
           "logs:PutLogEvents",
           "logs:DescribeLogGroups",
           "logs:DescribeLogStreams"
         ]
-        Effect   = "Allow"
-        Resource = "*"
+        Effect = "Allow"
+        Resource = [
+          aws_cloudwatch_log_group.vpc_flow_logs.arn,
+          "${aws_cloudwatch_log_group.vpc_flow_logs.arn}:*"
+        ]
       }
     ]
   })
