@@ -82,3 +82,27 @@ Configure a GitHub webhook in your repository settings:
 - **Payload URL**: `https://<argocd-host>/api/webhook`
 - **Content type**: `application/json`
 - **Secret**: Stored in `argocd-secret` under key `webhook.github.secret`.
+
+---
+
+## 4. HPA & Argo Rollout Permanent `OutOfSync` Drift
+
+### Symptoms
+- Application remains `OutOfSync` after HPA scales pod replicas up or down.
+
+### Resolution
+Ensure the ArgoCD `Application` (`gitops/infrastructure/templates/sample-app.yaml`) includes both `ignoreDifferences` on `/spec/replicas` for `argoproj.io/Rollout` and `RespectIgnoreDifferences=true` in `syncOptions`.
+
+---
+
+## 5. Missing CRD Dry-Run Errors During Initial Bootstrap
+
+### Symptoms
+- Initial sync fails with `no matches for kind "ClusterIssuer"` or `"ClusterSecretStore"` or `"PrometheusRule"`.
+
+### Resolution
+- Platform templates use deterministic `argocd.argoproj.io/sync-wave` ordering (`-5` namespaces -> `-2` operators/CRDs -> `1` custom resources) alongside `argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true`.
+- Verify the upstream operator `Application` (`cert-manager`, `external-secrets`, `kube-prometheus-stack`) is `Healthy` and `Synced`, then trigger a refresh:
+  ```bash
+  argocd app get root-application --refresh
+  ```

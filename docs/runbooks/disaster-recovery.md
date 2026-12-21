@@ -35,8 +35,11 @@ In the event of total cluster termination or region migration:
 
 ---
 
-### Phase 2: Bootstrap ArgoCD & AppProjects
-1. **Install ArgoCD Core**:
+### Phase 2: Seed Platform Secrets & Bootstrap ArgoCD
+1. **Verify Grafana Admin Secret in AWS Secrets Manager**:
+   Ensure `/gitops/monitoring/grafana` exists (containing `admin-user` and `admin-password` JSON keys) so ESO hydrates `monitoring/grafana-admin-credentials` on boot.
+
+2. **Install ArgoCD Core**:
    ```bash
    helm repo add argo https://argoproj.github.io/argo-helm
    helm repo update
@@ -68,8 +71,9 @@ Once the root application is applied:
    - Progressive Delivery Rollouts
 2. External Secrets Operator contacts AWS Secrets Manager via IRSA and reinstates all database credentials and API keys.
 3. StorageClasses recreate dynamic GP3 encrypted volumes.
-4. Verify cluster health:
+4. Verify cluster health, DNS records, and synced applications:
    ```bash
    kubectl get pods -A
    kubectl get applications -n argocd
+   kubectl get clustersecretstore,externalsecret -A
    ```

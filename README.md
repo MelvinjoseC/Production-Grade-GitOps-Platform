@@ -63,11 +63,13 @@ graph TD
 * **EKS Security Hardening**: Dedicated, least-privilege Security Groups for the control plane and worker nodes, enforced **IMDSv2**, and node session access via **AWS SSM**.
 * **Zero-Trust Network Policies**: Hardened Kubernetes `NetworkPolicy` resources enforcing default-deny ingress/egress boundaries for both platform services and application workload namespaces (`apps`).
 * **Pod Security Standards (PSA)**: Automated namespace admission control labels enforcing `restricted` security profiles for application workloads and `baseline` for platform services.
-* **Least-Privilege External Secrets Management**: Automated synchronization from **AWS Secrets Manager** via **External Secrets Operator (ESO)** and IRSA tokens, scoped strictly to `/gitops/*` path prefixes.
-* **ArgoCD Multi-Tenancy & RBAC**: Custom `AppProject` definitions separating cluster-scoped `core-infrastructure` from isolated, namespace-restricted `workloads`.
-* **Resilient Progressive Delivery**: Built-in **Argo Rollouts** canary engine featuring automated Prometheus analysis templates (`AnalysisTemplate`) with scoped ingress metrics, p99 latency thresholds, PodDisruptionBudgets (`PDB`), HorizontalPodAutoscalers (`HPA`), and multi-AZ topology spread constraints.
-* **Production Observability Matrix**: Prometheus Operator, custom `PrometheusRule` alerting definitions (NodeNotReady, Disk/Memory pressure, ESO failure, Rollout degradation), automated Loki log aggregation in S3, and pre-packaged Grafana dashboard ConfigMaps loaded dynamically via sidecar.
-* **DevSecOps & Schema Verification**: Automated `Makefile` task runner, `.pre-commit-config.yaml` git hooks, and comprehensive DevSecOps CI matrix with **Kubeconform** (Kubernetes JSON schema validation), **Trivy**, **Checkov**, **Gitleaks**, and **yamllint**.
+* **Least-Privilege External Secrets Management**: Automated synchronization from **AWS Secrets Manager** via **External Secrets Operator (ESO)** and IRSA tokens (`aud` + `sub` OIDC verified), scoped strictly to `gitops/*` and `/gitops/*` path prefixes—including Grafana admin credentials (`grafana-admin-credentials`).
+* **Automated Route53 DNS Governance**: **External-DNS** integrated with a least-privilege Route53 IRSA role (`external_dns_irsa_role_arn`) and `txtOwnerId` ownership tracking.
+* **Deterministic Sync-Wave Ordering**: ArgoCD `sync-wave` orchestration (`-5` PSA Namespaces -> `-4` StorageClasses -> `-3` NetworkPolicies -> `-2` Core Operators & CRDs -> `0` Ingress/Loki/DNS -> `1` CRs & Rules -> `2` Platform Secrets -> `5` Workloads) with `SkipDryRunOnMissingResource=true`.
+* **ArgoCD Multi-Tenancy & RBAC**: Custom `AppProject` definitions with pinned `sourceRepos` separating cluster-scoped `core-infrastructure` from namespace-restricted `workloads`.
+* **Resilient Progressive Delivery**: Built-in **Argo Rollouts** canary engine featuring zero-traffic-safe Prometheus `AnalysisTemplate` queries, `RespectIgnoreDifferences=true` for HPA/Rollout coexistence, PodDisruptionBudgets (`PDB`), HorizontalPodAutoscalers (`HPA`), `PodMonitor`, and multi-AZ topology spread constraints.
+* **Production Observability Matrix**: Prometheus Operator, custom `PrometheusRule` alerting definitions (`NodeNotReady`, `rollout_info` degradation, `CertManagerCertificateExpiringSoon`, `ExternalSecretSyncFailed`, zero-division-guarded Ingress 5xx), automated Loki log aggregation in S3 with TLS-only bucket policy, and pre-packaged Grafana dashboard ConfigMaps.
+* **DevSecOps & Schema Verification**: Automated `Makefile` task runner, `.pre-commit-config.yaml` git hooks, and strict DevSecOps CI matrix rendering **Helm** and **Kustomize** outputs into **Kubeconform**, alongside **Trivy**, **Checkov**, **Gitleaks**, and **yamllint**.
 
 ---
 
@@ -75,13 +77,16 @@ graph TD
 
 ```
 .
+├── .checkov.yaml                          # Checkov IaC policy configuration & documented exemptions
 ├── .editorconfig                          # Indentation and formatting standards
 ├── .gitignore                             # Ignored files, state caches, and secrets
-├── .pre-commit-config.yaml                # Pre-commit git hooks
+├── .pre-commit-config.yaml                # Pre-commit git hooks (fmt, validate, yamllint, gitleaks)
+├── .trivyignore                           # Documented Trivy showcase exemptions
+├── .yamllint.yml                          # YAML lint rules excluding Helm Go templates
 ├── Makefile                               # Developer automation task runner
 ├── README.md                              # Platform documentation & guides
 ├── .github/workflows/
-│   └── ci.yml                             # Consolidated CI (Kubeconform, Checkov, Trivy, Gitleaks, Helm, Terraform)
+│   └── ci.yml                             # Consolidated CI (Helm/Kustomize/Kubeconform, Checkov, Trivy, Gitleaks)
 ├── docs/runbooks/                         # Operational Runbooks & Playbooks
 │   ├── argocd-troubleshooting.md          # Diagnosing OutOfSync & sync timeouts
 │   ├── disaster-recovery.md               # Complete cluster reconstruction guide
@@ -124,13 +129,16 @@ graph TD
     │       └── storage-classes.yaml       # GP3 encrypted StorageClasses with volume expansion
     └── applications/
         └── sample-workload/               # Golden-path progressive delivery reference app
-            ├── analysis-template.yaml     # Scoped Prometheus error-rate & p99 latency analysis
+            ├── analysis-template.yaml     # Zero-traffic-safe Prometheus error-rate & p99 latency analysis
+            ├── external-secret.yaml       # Reference ExternalSecret synced from AWS Secrets Manager
             ├── hpa.yaml                   # Horizontal Pod Autoscaler for elastic scaling
-            ├── ingress.yaml               # Ingress routing
-            ├── kustomization.yaml         # Kustomize manifest
+            ├── ingress.yaml               # Ingress routing with Cert-Manager TLS
+            ├── kustomization.yaml         # Kustomize v5 manifest
             ├── pdb.yaml                   # Pod Disruption Budget for node maintenance
+            ├── podmonitor.yaml            # Prometheus PodMonitor for workload metrics
             ├── rollout.yaml               # Canary Rollout (20% -> 50% -> 80% -> 100%) + multi-AZ topology
-            └── service.yaml               # Stable & Canary cluster services
+            ├── service.yaml               # Stable & Canary cluster services
+            └── serviceaccount.yaml        # Least-privilege ServiceAccount (automount disabled)
 ```
 
 ---
@@ -177,18 +185,25 @@ helm install argocd argo/argo-cd \
 
 ---
 
-### Step 4: Bootstrap Multi-Tenancy & GitOps Root Application
-1. Update `gitops/bootstrap/root-application.yaml` and `gitops/infrastructure/values.yaml` with your repository URL and Terraform outputs (IRSA ARNs and S3 bucket names).
-2. Apply the multi-tenant `AppProject` boundaries:
+### Step 4: Seed Platform Secrets & Bootstrap GitOps Root Application
+1. Create the Grafana admin secret in AWS Secrets Manager (synced automatically by ESO to `monitoring/grafana-admin-credentials`):
+   ```bash
+   aws secretsmanager create-secret \
+     --name "/gitops/monitoring/grafana" \
+     --secret-string '{"admin-user":"admin","admin-password":"<STRONG_PASSWORD>"}' \
+     --region us-west-2
+   ```
+2. Update `gitops/bootstrap/root-application.yaml`, `gitops/bootstrap/appprojects.yaml`, and `gitops/infrastructure/values.yaml` with your repository URL and Terraform outputs (`loki_s3_irsa_role_arn`, `cluster_autoscaler_irsa_role_arn`, `external_secrets_irsa_role_arn`, `external_dns_irsa_role_arn`, and S3 bucket name).
+3. Apply the multi-tenant `AppProject` boundaries:
    ```bash
    kubectl apply -f ../gitops/bootstrap/appprojects.yaml
    ```
-3. Deploy the root application:
+4. Deploy the root application:
    ```bash
    kubectl apply -f ../gitops/bootstrap/root-application.yaml
    ```
 
-*ArgoCD will automatically discover all child platform services and the reference canary workload, synchronizing them to the cluster in dependency order.*
+*ArgoCD will automatically discover all child platform services and the reference canary workload, synchronizing them in deterministic `sync-wave` dependency order.*
 
 ---
 

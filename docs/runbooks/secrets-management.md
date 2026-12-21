@@ -25,15 +25,23 @@ sequenceDiagram
 
 ---
 
-## 2. Provisioning a Secret in AWS Secrets Manager
+## 2. Provisioning Secrets in AWS Secrets Manager
 
-Use the AWS CLI to store secrets within the authorized `/gitops/*` path prefix:
+Use the AWS CLI to store secrets within the authorized `gitops/*` or `/gitops/*` path prefix (`terraform/irsa.tf` normalizes `var.external_secrets_path_prefix` to permit both forms and enforces `sts.amazonaws.com` audience validation):
 
 ```bash
+# Platform secret: Grafana Admin Credentials (referenced by kube-prometheus-stack)
 aws secretsmanager create-secret \
-  --name "/gitops/apps/database" \
-  --description "Database credentials for demo API" \
-  --secret-string '{"DB_USER":"postgres","DB_PASSWORD":"supersecretpassword123!"}' \
+  --name "/gitops/monitoring/grafana" \
+  --description "Grafana admin credentials synced via ESO" \
+  --secret-string '{"admin-user":"admin","admin-password":"<STRONG_PASSWORD>"}' \
+  --region us-west-2
+
+# Workload secret: Sample Workload (referenced by gitops/applications/sample-workload/external-secret.yaml)
+aws secretsmanager create-secret \
+  --name "/gitops/apps/demo-api" \
+  --description "Configuration secrets for demo API" \
+  --secret-string '{"API_KEY":"replace-me","DB_HOST":"postgres.internal"}' \
   --region us-west-2
 ```
 
@@ -80,7 +88,7 @@ kubectl describe externalsecret database-credentials -n apps
 ### Common Errors:
 1. **`AccessDeniedException`**:
    - Verify that the IAM Role ARN specified in `gitops/infrastructure/values.yaml` has the policy attached from `terraform/irsa.tf`.
-   - Verify the secret name starts with `/gitops/` matching the resource ARN constraint in IAM.
+   - Verify the secret name starts with `gitops/` or `/gitops/` matching the normalized resource ARN constraints in `terraform/irsa.tf`.
 2. **`ResourceNotFoundException`**:
    - Verify the secret exists in the specified AWS region (`us-west-2`).
 3. **ClusterSecretStore Not Ready**:
