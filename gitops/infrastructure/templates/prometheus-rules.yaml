@@ -35,7 +35,7 @@ spec:
             description: "Application {{ $labels.name }} failed syncing resources. Check ArgoCD application controller logs and sync error messages."
 
         - alert: ArgoRolloutDegraded
-          expr: argo_rollouts_info{status="Degraded"} > 0
+          expr: rollout_info{phase="Degraded"} > 0
           for: 3m
           labels:
             severity: critical
@@ -99,7 +99,7 @@ spec:
     - name: platform.security.rules
       rules:
         - alert: ExternalSecretSyncFailed
-          expr: external_secrets_sync_calls_error > 0
+          expr: increase(external_secrets_sync_calls_error[5m]) > 0
           for: 5m
           labels:
             severity: critical
@@ -108,10 +108,22 @@ spec:
             summary: "External Secrets Operator synchronization failure"
             description: "ESO is failing to retrieve secrets from AWS Secrets Manager for secret {{ $labels.name }}."
 
+        - alert: CertManagerCertificateExpiringSoon
+          expr: (certmanager_certificate_expiration_timestamp_seconds - time()) < (14 * 24 * 3600)
+          for: 1h
+          labels:
+            severity: warning
+            tier: security
+          annotations:
+            summary: "TLS Certificate {{ $labels.namespace }}/{{ $labels.name }} expiring within 14 days"
+            description: "Cert-Manager has not renewed certificate {{ $labels.name }} in namespace {{ $labels.namespace }}."
+
     - name: platform.ingress.rules
       rules:
         - alert: IngressHigh5xxErrorRate
-          expr: sum(rate(nginx_ingress_controller_requests{status=~"^5.*"}[5m])) / sum(rate(nginx_ingress_controller_requests[5m])) * 100 > 5
+          expr: |
+            (sum(rate(nginx_ingress_controller_requests{status=~"^5.*"}[5m])) / sum(rate(nginx_ingress_controller_requests[5m])) * 100 > 5)
+            and (sum(rate(nginx_ingress_controller_requests[5m])) > 0.1)
           for: 5m
           labels:
             severity: critical

@@ -158,6 +158,63 @@ data:
               "legendFormat": "{{instance}}"
             }
           ]
+        },
+        {
+          "collapsed": false,
+          "gridPos": { "h": 1, "w": 24, "x": 0, "y": 14 },
+          "id": 9,
+          "title": "Progressive Delivery & Secrets Health",
+          "type": "row"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "gridPos": { "h": 4, "w": 12, "x": 0, "y": 15 },
+          "id": 10,
+          "title": "Degraded Argo Rollouts",
+          "type": "stat",
+          "targets": [
+            {
+              "expr": "count(rollout_info{phase=\"Degraded\"}) or vector(0)",
+              "legendFormat": "Degraded Rollouts"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": { "mode": "thresholds" },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "green", "value": null },
+                  { "color": "red", "value": 1 }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "gridPos": { "h": 4, "w": 12, "x": 12, "y": 15 },
+          "id": 11,
+          "title": "ESO Sync Errors (15m)",
+          "type": "stat",
+          "targets": [
+            {
+              "expr": "sum(increase(external_secrets_sync_calls_error[15m])) or vector(0)",
+              "legendFormat": "Sync Errors"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": { "mode": "thresholds" },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "green", "value": null },
+                  { "color": "red", "value": 1 }
+                ]
+              }
+            }
+          }
         }
       ],
       "refresh": "30s",
