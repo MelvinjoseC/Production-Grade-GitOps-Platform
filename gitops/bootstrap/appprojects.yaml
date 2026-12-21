@@ -7,8 +7,18 @@ metadata:
     - resources-finalizer.argocd.argoproj.io
 spec:
   description: "Enterprise core platform and infrastructure services"
+  # Restrict source repositories strictly to the canonical GitOps repo and trusted upstream Helm registries
   sourceRepos:
-    - "*"
+    - "https://github.com/MelvinjoseC/Production-Grade-GitOps-Platform.git"
+    - "https://argoproj.github.io/argo-helm"
+    - "https://charts.jetstack.io"
+    - "https://kubernetes.github.io/autoscaler"
+    - "https://kubernetes-sigs.github.io/external-dns/"
+    - "https://charts.external-secrets.io"
+    - "https://kubernetes.github.io/ingress-nginx"
+    - "https://prometheus-community.github.io/helm-charts"
+    - "https://grafana.github.io/helm-charts"
+    - "https://kubernetes-sigs.github.io/metrics-server/"
   destinations:
     - namespace: "argocd"
       server: "https://kubernetes.default.svc"
@@ -53,7 +63,7 @@ metadata:
 spec:
   description: "Multi-tenant business workloads and progressive delivery applications"
   sourceRepos:
-    - "*"
+    - "https://github.com/MelvinjoseC/Production-Grade-GitOps-Platform.git"
   destinations:
     - namespace: "apps"
       server: "https://kubernetes.default.svc"
@@ -77,7 +87,11 @@ spec:
     - group: "apps"
       kind: "Deployment"
     - group: "apps"
+      kind: "ReplicaSet"
+    - group: "apps"
       kind: "StatefulSet"
+    - group: "policy"
+      kind: "PodDisruptionBudget"
     - group: "networking.k8s.io"
       kind: "Ingress"
     - group: "networking.k8s.io"
@@ -86,10 +100,18 @@ spec:
       kind: "Rollout"
     - group: "argoproj.io"
       kind: "AnalysisTemplate"
+    - group: "argoproj.io"
+      kind: "AnalysisRun"
+    - group: "argoproj.io"
+      kind: "Experiment"
     - group: "autoscaling"
       kind: "HorizontalPodAutoscaler"
     - group: "external-secrets.io"
       kind: "ExternalSecret"
+    - group: "monitoring.coreos.com"
+      kind: "PodMonitor"
+    - group: "monitoring.coreos.com"
+      kind: "ServiceMonitor"
   orphanedResources:
     warn: true
   roles:
