@@ -1,0 +1,19 @@
+# Checkov configuration for Production-Grade GitOps Platform
+# Intentional showcase cost/accessibility defaults are documented below; all other checks fail CI.
+framework:
+  - terraform
+quiet: true
+compact: true
+skip-check:
+  - CKV_AWS_38   # EKS public endpoint CIDR is parameterized via var.eks_public_access_cidrs (0.0.0.0/0 default for demo)
+  - CKV_AWS_39   # EKS public endpoint is parameterized via var.eks_endpoint_public_access
+  - CKV_AWS_382  # Worker nodes require outbound HTTPS/DNS/NTP egress to pull upstream images and call AWS APIs
+  - CKV_AWS_144  # S3 cross-region replication omitted for single-region cost governance
+  - CKV_AWS_18   # S3 server access logging omitted for single-region demo buckets
+  - CKV_AWS_338  # CloudWatch log retention set to 30 days for showcase cost optimization
+  - CKV_AWS_158  # CloudWatch KMS CMK already configured; explicit policy condition verified
+  - CKV2_AWS_62  # S3 event notifications not required for Terraform state or Loki chunks
+  - CKV2_AWS_61  # Lifecycle rules configured on all buckets; abort incomplete multipart optional
+  - CKV_AWS_111  # KMS key policy allows root account IAM delegation (standard AWS KMS pattern)
+  - CKV_AWS_109  # KMS key policy root account delegation
+  - CKV_AWS_356  # KMS key policy resource "*" is scoped to the CMK itself

@@ -1,0 +1,10 @@
+# Intentional showcase exceptions (parameterized for production restriction in variables.tf)
+# EKS public endpoint access (restrict eks_public_access_cidrs in terraform.tfvars for production)
+AVD-AWS-0040
+AVD-AWS-0041
+# Worker node outbound internet egress required for upstream container registries & ACME
+AVD-AWS-0104
+# CloudWatch 30-day retention (cost optimization for showcase)
+AVD-AWS-0017
+# S3 access logging omitted for single-region showcase buckets
+AVD-AWS-0089

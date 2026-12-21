@@ -1,0 +1,16 @@
+extends: default
+
+ignore: |
+  gitops/infrastructure/templates/
+  .terraform/
+
+rules:
+  line-length: disable
+  document-start: disable
+  truthy: disable
+  comments-indentation: disable
+  comments: disable
+  braces:
+    max-spaces-inside: 1
+  brackets:
+    max-spaces-inside: 1

@@ -36,8 +36,8 @@ jobs:
         run: terraform validate
         working-directory: terraform
 
-  helm-lint:
-    name: Helm Chart Lint & Validation
+  helm-and-k8s-validate:
+    name: Helm, Kustomize & Kubeconform Schema Validation
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
@@ -48,21 +48,24 @@ jobs:
         with:
           version: v3.14.0
 
-      - name: Helm Lint Infrastructure
-        run: helm lint gitops/infrastructure
+      - name: Setup Kubectl
+        uses: azure/setup-kubectl@v4
+        with:
+          version: v1.30.0
 
-  kubeconform-validate:
-    name: Kubernetes Schema Validation (Kubeconform)
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
+      - name: Helm Lint & Template Infrastructure
+        run: |
+          helm lint gitops/infrastructure
+          helm template infrastructure-bootstrap gitops/infrastructure > /tmp/rendered-infra.yaml
 
-      - name: Run Kubeconform
+      - name: Render Kustomize Sample Workload
+        run: kubectl kustomize gitops/applications/sample-workload > /tmp/rendered-workload.yaml
+
+      - name: Validate Bootstrap, Helm & Kustomize Manifests (Kubeconform)
         uses: yannh/kubeconform-action@v0.0.32
         with:
           k8s_version: "1.30.0"
-          files: "gitops/applications/sample-workload/*.yaml gitops/bootstrap/*.yaml"
+          files: "gitops/bootstrap/appprojects.yaml gitops/bootstrap/root-application.yaml /tmp/rendered-infra.yaml /tmp/rendered-workload.yaml"
           schema_locations: |
             default
             https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{ .ResourceAPIGroup }}/{{ .ResourceKind }}_{{ .ResourceAPIVersion }}.json
@@ -80,7 +83,7 @@ jobs:
           scan-type: 'config'
           scan-ref: '.'
           format: 'table'
-          exit-code: '0'
+          exit-code: '1'
           severity: 'CRITICAL,HIGH'
 
   checkov-scan:
@@ -93,9 +96,9 @@ jobs:
       - name: Run Checkov
         uses: bridgecrewio/checkov-action@master
         with:
-          framework: terraform
+          config_file: .checkov.yaml
           output_format: cli
-          soft_fail: true
+          soft_fail: false
 
   secret-detection:
     name: Gitleaks Secret Detection
@@ -110,7 +113,6 @@ jobs:
         uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        continue-on-error: true
 
   yaml-lint:
     name: YAML Syntax Validation
@@ -123,13 +125,4 @@ jobs:
         uses: ibiqlik/action-yamllint@v3
         with:
           file_or_dir: .
-          config_data: |
-            extends: default
-            rules:
-              line-length: disable
-              document-start: disable
-              truthy: disable
-              comments-indentation: disable
-              comments: disable
-              braces: {max-spaces-inside: 1}
-              brackets: {max-spaces-inside: 1}
+          config_file: .yamllint.yml
