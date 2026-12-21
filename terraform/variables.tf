@@ -113,3 +113,31 @@ variable "external_dns_hosted_zone_arns" {
   description = "List of Route53 Hosted Zone ARNs that External-DNS is authorized to manage"
   default     = ["arn:aws:route53:::hostedzone/*"]
 }
+
+variable "monthly_budget_limit_usd" {
+  type        = string
+  description = "Monthly AWS cost budget limit in USD"
+  default     = "100"
+
+  validation {
+    condition     = can(tonumber(var.monthly_budget_limit_usd)) && tonumber(var.monthly_budget_limit_usd) > 0
+    error_message = "monthly_budget_limit_usd must be a positive numeric string."
+  }
+}
+
+variable "budget_alert_emails" {
+  type        = list(string)
+  description = "Email addresses notified when AWS cost exceeds 80% actual or 100% forecasted monthly budget"
+  default     = ["alert-devops@example.com"]
+
+  validation {
+    condition     = length(var.budget_alert_emails) > 0
+    error_message = "At least one email address must be specified in budget_alert_emails."
+  }
+}
+
+variable "budget_time_period_start" {
+  type        = string
+  description = "Start date for the AWS monthly budget period (YYYY-MM-DD_HH:MM)"
+  default     = "2026-01-01_00:00"
+}

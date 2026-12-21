@@ -7,6 +7,8 @@ cluster_name               = "gitops-eks-prod"
 cluster_version            = "1.30"
 eks_endpoint_public_access = true
 eks_public_access_cidrs    = ["0.0.0.0/0"] # Replace with corporate VPN / CI runner CIDRs
+monthly_budget_limit_usd   = "150"
+budget_alert_emails        = ["alert-devops@example.com"]
 
 node_groups = {
   system = {
