@@ -4,6 +4,9 @@ kind: PrometheusRule
 metadata:
   name: platform-infrastructure-alerts
   namespace: {{ .Values.kubePrometheusStack.namespace | quote }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
   labels:
     role: alert-rules
     release: kube-prometheus-stack

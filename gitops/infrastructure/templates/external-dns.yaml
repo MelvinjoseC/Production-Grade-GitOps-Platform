@@ -4,6 +4,8 @@ kind: Application
 metadata:
   name: external-dns
   namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
   finalizers:
     - resources-finalizer.argocd.argoproj.io
 spec:
@@ -15,21 +17,28 @@ spec:
     helm:
       values: |
         provider: aws
-        
+
         # Policy to determine if external-dns can delete DNS records
         policy: sync
-        
+        txtOwnerId: {{ .Values.externalDns.txtOwnerId | default "gitops-eks-prod" | quote }}
+        {{- if .Values.externalDns.domainFilters }}
+        domainFilters:
+          {{- range .Values.externalDns.domainFilters }}
+          - {{ . | quote }}
+          {{- end }}
+        {{- end }}
+
         # Filter sources to look for Ingress and Service resources
         sources:
           - service
           - ingress
-          
-        # In production, associate the service account with the external-dns IAM Role
+
+        # Associate ServiceAccount with Terraform-provisioned Route53 IRSA Role
         serviceAccount:
           create: true
           name: external-dns
           annotations:
-            # eks.amazonaws.com/role-arn: "arn:aws:iam::123456789012:role/external-dns-role"
+            eks.amazonaws.com/role-arn: {{ .Values.externalDns.aws.roleArn | quote }}
             
         resources:
           limits:

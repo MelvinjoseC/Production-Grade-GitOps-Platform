@@ -4,6 +4,8 @@ kind: ConfigMap
 metadata:
   name: grafana-dashboard-gitops-overview
   namespace: {{ .Values.kubePrometheusStack.namespace | quote }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
   labels:
     grafana_dashboard: "1"
 data:
@@ -174,6 +176,8 @@ kind: ConfigMap
 metadata:
   name: grafana-dashboard-ingress-performance
   namespace: {{ .Values.kubePrometheusStack.namespace | quote }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
   labels:
     grafana_dashboard: "1"
 data:

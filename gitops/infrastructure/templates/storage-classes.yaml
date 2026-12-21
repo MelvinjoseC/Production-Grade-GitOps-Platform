@@ -3,6 +3,7 @@ kind: StorageClass
 metadata:
   name: gp3
   annotations:
+    argocd.argoproj.io/sync-wave: "-4"
     storageclass.kubernetes.io/is-default-class: "true"
 provisioner: ebs.csi.aws.com
 volumeBindingMode: WaitForFirstConsumer
@@ -17,6 +18,8 @@ apiVersion: storage.k8s.io/v1
 kind: StorageClass
 metadata:
   name: gp3-encrypted
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
 provisioner: ebs.csi.aws.com
 volumeBindingMode: WaitForFirstConsumer
 allowVolumeExpansion: true
