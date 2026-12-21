@@ -4,10 +4,14 @@ metadata:
   name: demo-api-ingress
   namespace: apps
   annotations:
-    ingress.class: nginx
-    nginx.ingress.kubernetes.io/ssl-redirect: "false"
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    nginx.ingress.kubernetes.io/ssl-redirect: "false" # Enable "true" once public DNS & TLS are active
 spec:
   ingressClassName: nginx
+  tls:
+    - secretName: demo-api-tls
+      hosts:
+        - demo-api.local
   rules:
     - host: demo-api.local
       http:

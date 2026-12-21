@@ -4,6 +4,7 @@ kind: Kustomization
 namespace: apps
 
 resources:
+  - serviceaccount.yaml
   - rollout.yaml
   - analysis-template.yaml
   - service.yaml
@@ -11,5 +12,7 @@ resources:
   - pdb.yaml
   - hpa.yaml
 
-commonLabels:
-  app.kubernetes.io/part-of: progressive-delivery-demo
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: progressive-delivery-demo
+    includeSelectors: false
