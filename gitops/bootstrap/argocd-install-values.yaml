@@ -1,4 +1,4 @@
-# Enterprise ArgoCD Configuration Values (Helm)
+# Enterprise ArgoCD Configuration Values (Helm argo-cd >= v6.x)
 # Reference: https://github.com/argoproj/argo-helm/tree/main/charts/argo-cd
 
 global:
@@ -9,6 +9,9 @@ global:
 # High Availability configuration for enterprise production scale
 controller:
   replicas: 2
+  pdb:
+    enabled: true
+    minAvailable: 1
   resources:
     limits:
       cpu: 1000m
@@ -20,6 +23,8 @@ controller:
     enabled: true
     serviceMonitor:
       enabled: true # Integrates with Prometheus Operator automatically
+      additionalLabels:
+        release: kube-prometheus-stack
 
 dex:
   enabled: true
@@ -44,6 +49,9 @@ redis:
 
 server:
   replicas: 2
+  pdb:
+    enabled: true
+    minAvailable: 1
   resources:
     limits:
       cpu: 1000m
@@ -55,26 +63,24 @@ server:
     enabled: true
     serviceMonitor:
       enabled: true
-
-  # Security: Restrict traffic and enforce HTTPS
-  insecure: false
-  
-  # Configuration settings for ArgoCD UI and behavior
-  config:
-    name: "ArgoCD Enterprise Platform"
-    admin.enabled: "true" # In production, set to false and integrate with Okta/GitHub OIDC
-    
-    # Configure repository permissions and resource tracking
-    resource.exclusions: |
-      - apiGroups:
-        - eventing.keda.sh
-        kinds:
-        - CloudEventSource
-        clusters:
-        - *
+      additionalLabels:
+        release: kube-prometheus-stack
+  # Enable ingress under server.* to expose ArgoCD UI securely over HTTPS
+  ingress:
+    enabled: true
+    ingressClassName: nginx
+    annotations:
+      cert-manager.io/cluster-issuer: letsencrypt-prod
+      nginx.ingress.kubernetes.io/ssl-redirect: "true"
+      nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"
+    hostname: argocd.local
+    tls: true
 
 repoServer:
   replicas: 2
+  pdb:
+    enabled: true
+    minAvailable: 1
   resources:
     limits:
       cpu: 1000m
@@ -82,18 +88,25 @@ repoServer:
     requests:
       cpu: 250m
       memory: 512Mi
+  metrics:
+    enabled: true
+    serviceMonitor:
+      enabled: true
+      additionalLabels:
+        release: kube-prometheus-stack
 
-# Enable ingress to expose ArgoCD UI securely
-ingress:
-  enabled: true
-  ingressClassName: nginx
-  annotations:
-    cert-manager.io/cluster-issuer: letsencrypt-prod
-    nginx.ingress.kubernetes.io/ssl-redirect: "true"
-    nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"
-  hosts:
-    - argocd.local
-  tls:
-    - secretName: argocd-server-tls
-      hosts:
-        - argocd.local
+# ArgoCD ConfigMaps and runtime parameters (argo-cd chart v6+ schema)
+configs:
+  params:
+    server.insecure: false
+  cm:
+    url: "https://argocd.local"
+    admin.enabled: "true" # In production, set to "false" and integrate with Okta/GitHub OIDC via Dex
+    statusbadge.enabled: "true"
+    resource.exclusions: |
+      - apiGroups:
+        - eventing.keda.sh
+        kinds:
+        - CloudEventSource
+        clusters:
+        - "*"
